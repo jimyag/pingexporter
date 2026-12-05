@@ -6,7 +6,7 @@ toolchain go1.27.4
 
 require (
 	github.com/BurntSushi/toml v1.6.0
-	github.com/digineo/go-ping v1.3.0
+	github.com/digineo/go-ping v1.4.0
 	github.com/jimmicro/version v1.1.0
 	github.com/jimyag/log v0.1.1
 	github.com/prometheus/client_golang v1.25.0
