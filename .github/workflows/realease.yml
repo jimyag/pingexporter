@@ -5,6 +5,9 @@ on:
 
 jobs:
   checks:
+    permissions:
+      contents: read
+      pull-requests: read
     uses: ./.github/workflows/checks.yml
   releases-matrix:
     needs: checks
