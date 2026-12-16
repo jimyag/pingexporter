@@ -9,7 +9,7 @@ jobs:
   releases-matrix:
     needs: checks
     name: Release Go Binary
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.goos == 'darwin' && 'macos-latest' || 'ubuntu-latest' }}
     permissions:
       contents: write
     strategy:
@@ -36,7 +36,21 @@ jobs:
         with:
           allowUpdates: true
           token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build macOS with NextTrace and libpcap
+        if: matrix.goos == 'darwin'
+        env:
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: '1'
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          make build
+          otool -L pingexporter | grep libpcap
+          archive="pingexporter-$GITHUB_REF_NAME-darwin-$GOARCH.tar.gz"
+          tar -czf "$archive" pingexporter
+          md5 -q "$archive" > "$archive.md5"
+          gh release upload "$GITHUB_REF_NAME" "$archive" "$archive.md5"
       - uses: wangyoucao577/go-release-action@master
+        if: matrix.goos != 'darwin'
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           goversion: ${{ steps.setup-go.outputs.go-version }}

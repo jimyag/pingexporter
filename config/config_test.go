@@ -221,3 +221,28 @@ func TestSetupResolverDoesNotChangeConfig(t *testing.T) {
 		t.Fatalf("DNS server changed to %q", cfg.DNS.NameServer)
 	}
 }
+
+func TestTraceInterval(t *testing.T) {
+	c := Config{Targets: []TargetConfig{{Addr: "localhost", Labels: map[string]string{"hop": "legacy"}}}}
+	c.Default()
+	if err := c.Verify(); err != nil {
+		t.Fatal(err)
+	}
+	c.Targets[0].TraceInterval = time.Minute
+	if err := c.Verify(); err == nil {
+		t.Fatal("accepted duplicate hop label")
+	}
+	c.Targets[0].Labels = nil
+	if err := c.Verify(); err != nil {
+		t.Fatal(err)
+	}
+	c.Targets[0].TraceInterval = -time.Second
+	if err := c.Verify(); err == nil {
+		t.Fatal("accepted negative interval")
+	}
+	c.Targets[0].TraceInterval = time.Minute
+	c.Trace.Device = "missing-device-for-test"
+	if err := c.Verify(); err == nil || !strings.Contains(err.Error(), "trace.device") {
+		t.Fatalf("unexpected device validation: %v", err)
+	}
+}

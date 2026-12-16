@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -58,6 +59,24 @@ func TestDNSRefreshMetrics(t *testing.T) {
 }
 
 func testDNSRefreshMetrics(t *testing.T, version string) {
+	replacement := net.IPv4(127, 0, 0, 2)
+	if runtime.GOOS == "darwin" && version != "v6" {
+		// Darwin only answers on assigned addresses in 127/8.
+		addrs, err := net.InterfaceAddrs()
+		if err != nil {
+			t.Fatal(err)
+		}
+		replacement = nil
+		for _, a := range addrs {
+			if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && n.IP.IsGlobalUnicast() {
+				replacement = n.IP
+				break
+			}
+		}
+		if replacement == nil {
+			t.Fatal("DNS change test needs a second local IPv4 address")
+		}
+	}
 	tcp, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -89,7 +108,11 @@ func testDNSRefreshMetrics(t *testing.T, version string) {
 					answer := dnsmessage.Resource{Header: dnsmessage.ResourceHeader{Name: question.Name, Type: question.Type, Class: dnsmessage.ClassINET}}
 					switch question.Type {
 					case dnsmessage.TypeA:
-						answer.Body = &dnsmessage.AResource{A: [4]byte{127, 0, 0, byte(state)}}
+						ip := [4]byte{127, 0, 0, 1}
+						if state == 2 {
+							ip = [4]byte(replacement.To4())
+						}
+						answer.Body = &dnsmessage.AResource{A: ip}
 					case dnsmessage.TypeAAAA:
 						answer.Body = &dnsmessage.AAAAResource{AAAA: [16]byte{15: byte(state)}}
 					default:
@@ -154,6 +177,10 @@ func testDNSRefreshMetrics(t *testing.T, version string) {
 	address := listener.Addr().String()
 	listener.Close()
 	path := filepath.Join(t.TempDir(), "config.toml")
+	var traceInterval time.Duration
+	if version == "all" {
+		traceInterval = time.Minute
+	}
 	contents := fmt.Sprintf(`[dns]
 name_server = %q
 refresh = "100ms"
@@ -166,11 +193,12 @@ address = %q
 [[targets]]
 addr = "home.example"
 ip_version = %q
+trace_interval = %q
 [targets.labels]
 host = "home"
 [global_labels]
 from_host = "fixture"
-`, dns.LocalAddr().String(), address, version)
+`, dns.LocalAddr().String(), address, version, traceInterval.String())
 	if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -267,6 +295,13 @@ from_host = "fixture"
 		count, _ := get(changes, "", "")
 		return ok4 == (version != "v6") && ok6 == (version != "v4") && v4 == 0 && v6 == 0 && value == 1 && count == 0
 	})
+	if version == "all" {
+		wait("trace reaches both loopback addresses", func() bool {
+			v4, _ := get("ping_exporter_trace_reached", "127.0.0.1", "v4")
+			v6, _ := get("ping_exporter_trace_reached", "::1", "v6")
+			return v4 == 1 && v6 == 1
+		})
+	}
 	before, _ := get(lastSuccess, "", "")
 	wait("unchanged DNS targets continue refreshing", func() bool { now, _ := get(lastSuccess, "", ""); return now > before })
 	before, _ = get(lastSuccess, "", "")
@@ -286,7 +321,7 @@ from_host = "fixture"
 	}
 	phase.Store(2)
 	wait("IP change replaces old metrics without restarting", func() bool {
-		value, ok := get(loss, "127.0.0.2", "v4")
+		value, ok := get(loss, replacement.String(), "v4")
 		_, old := get(loss, "127.0.0.1", "v4")
 		_, new6 := get(loss, "::2", "v6")
 		_, old6 := get(loss, "::1", "v6")
@@ -295,4 +330,11 @@ from_host = "fixture"
 		count, _ := get(changes, "", "")
 		return ok == (version != "v6") && value == 0 && !old && new6 == (version != "v4") && !old6 && dns == 1 && last > before && count == 1
 	})
+	if version == "all" {
+		wait("trace follows DNS changes", func() bool {
+			_, old := get("ping_exporter_trace_reached", "127.0.0.1", "v4")
+			_, current := get("ping_exporter_trace_success", replacement.String(), "v4")
+			return !old && current
+		})
+	}
 }

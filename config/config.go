@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -17,7 +18,11 @@ import (
 // Config represents configuration for the exporter.
 type Config struct {
 	Targets []TargetConfig `toml:"targets"`
-	Ping    struct {
+	Trace   struct {
+		Device     string `toml:"device"`
+		GeoLiteDir string `toml:"geolite_dir"`
+	} `toml:"trace"`
+	Ping struct {
 		Interval time.Duration `toml:"interval"`     // Interval for ICMP echo requests
 		Timeout  time.Duration `toml:"timeout"`      // Timeout for ICMP echo request
 		History  int           `toml:"history_size"` // Number of results to remember per target
@@ -87,7 +92,19 @@ func (c *Config) Verify() error {
 	if len(c.Targets) == 0 {
 		return fmt.Errorf("targets must not be empty")
 	}
+	trace := slices.ContainsFunc(c.Targets, func(t TargetConfig) bool { return t.TraceInterval > 0 })
+	if c.Trace.Device != "" {
+		if _, err := net.InterfaceByName(c.Trace.Device); err != nil {
+			return fmt.Errorf("trace.device %q: %w", c.Trace.Device, err)
+		}
+	}
 	validLabel := func(name string) bool {
+		if trace && (name == "hop" || name == "router_ip" || name == "before" || name == "after") {
+			return false
+		}
+		if trace && c.Trace.GeoLiteDir != "" && (name == "asn" || name == "operator" || name == "country" || name == "city") {
+			return false
+		}
 		return model.LegacyValidation.IsValidLabelName(name) && !strings.HasPrefix(name, "__") && name != "addr" && name != "ip" && name != "version"
 	}
 	for name := range c.GlobalLabels {
@@ -97,6 +114,9 @@ func (c *Config) Verify() error {
 	}
 	seen := make(map[string]bool)
 	for i, target := range c.Targets {
+		if target.TraceInterval != 0 && target.TraceInterval < 10*time.Second {
+			return fmt.Errorf("targets[%d].trace_interval must be zero or at least 10s", i)
+		}
 		switch target.IPVersion {
 		case "", "all", "v4", "v6":
 		default:
@@ -164,7 +184,11 @@ func (c *Config) GenMonitor(onResolve func(addr string, success, changed bool)) 
 		_ = ln.Close()
 		bind6 = "::"
 	}
-	pinger, err := ping.New(bind4, bind6)
+	newPinger := ping.New
+	if runtime.GOOS == "darwin" {
+		newPinger = ping.NewUDP
+	}
+	pinger, err := newPinger(bind4, bind6)
 	if err != nil {
 		return nil, fmt.Errorf("cannot start monitoring: %w", err)
 	}

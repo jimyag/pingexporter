@@ -1,11 +1,15 @@
 package config
 
-import "net"
+import (
+	"net"
+	"time"
+)
 
 type TargetConfig struct {
-	Addr      string            `toml:"addr"`
-	IPVersion string            `toml:"ip_version"`
-	Labels    map[string]string `toml:"labels"`
+	TraceInterval time.Duration     `toml:"trace_interval"`
+	Addr          string            `toml:"addr"`
+	IPVersion     string            `toml:"ip_version"`
+	Labels        map[string]string `toml:"labels"`
 }
 
 func (t TargetConfig) acceptsIP(ip net.IP) bool {

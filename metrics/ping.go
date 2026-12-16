@@ -24,6 +24,10 @@ type Ping struct {
 	dnsSuccess     *prometheus.GaugeVec
 	dnsLastSuccess *prometheus.GaugeVec
 	dnsChanges     *prometheus.CounterVec
+	trace          interface {
+		collect(chan<- prometheus.Metric, string, []string)
+		describe(chan<- *prometheus.Desc)
+	}
 }
 
 func New(cfg *config.Config) *Ping {
@@ -38,6 +42,12 @@ func New(cfg *config.Config) *Ping {
 		log.Panic(err).Msg("gen monitor")
 	}
 	p.monitor = m
+	for _, target := range cfg.Targets {
+		if target.TraceInterval > 0 {
+			startTrace(p)
+			break
+		}
+	}
 	return p
 }
 
@@ -56,6 +66,9 @@ func (p *Ping) Collect(ch chan<- prometheus.Metric) {
 		}
 		customLabelVal := p.cl.Values(p.cfg.TargetConfigByAddr(addr))
 		labelValues = append(labelValues, customLabelVal...)
+		if p.trace != nil {
+			p.trace.collect(ch, key, labelValues)
+		}
 		if metrics.PacketsSent > metrics.PacketsLost {
 			ch <- prometheus.MustNewConstMetric(p.bestDesc, prometheus.GaugeValue, float64(metrics.Best), labelValues...)
 			ch <- prometheus.MustNewConstMetric(p.worstDesc, prometheus.GaugeValue, float64(metrics.Worst), labelValues...)
@@ -68,6 +81,9 @@ func (p *Ping) Collect(ch chan<- prometheus.Metric) {
 }
 
 func (p *Ping) Describe(ch chan<- *prometheus.Desc) {
+	if p.trace != nil {
+		p.trace.describe(ch)
+	}
 	p.dnsSuccess.Describe(ch)
 	p.dnsLastSuccess.Describe(ch)
 	p.dnsChanges.Describe(ch)
